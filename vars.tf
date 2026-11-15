@@ -36,14 +36,15 @@ variable "SUBNET_ID" {
   }
 }
 
-# Allow inbound access from the student's public IPv4 address.
+# Choose automatic IPv4 detection or provide an explicit source address.
 variable "SSH_CIDR" {
-  type = string
+  type     = string
+  nullable = false
 
-  # Limit access to one valid IPv4 address with a /32 suffix.
+  # Accept auto or one valid IPv4 address with a /32 suffix.
   validation {
-    condition     = can(cidrnetmask(var.SSH_CIDR)) && endswith(var.SSH_CIDR, "/32")
-    error_message = "Set SSH_CIDR in terraform.tfvars to your public IPv4 address followed by /32."
+    condition     = var.SSH_CIDR == "auto" || (can(cidrnetmask(var.SSH_CIDR)) && endswith(var.SSH_CIDR, "/32"))
+    error_message = "Set SSH_CIDR to auto or to a public IPv4 address followed by /32."
   }
 }
 

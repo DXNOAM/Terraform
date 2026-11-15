@@ -25,7 +25,7 @@ Run all commands from this project folder. Run Terraform in the same terminal wh
 
 ## Files to publish on GitHub
 
-Commit the four `.tf` source files, the two `.sh` scripts, `README.md`, `terraform.tfvars.example`, `.gitignore` and `.terraform.lock.hcl`. The lock file pins the selected AWS provider version.
+Commit the four `.tf` source files, the two `.sh` scripts, `README.md`, `terraform.tfvars.example`, `.gitignore` and `.terraform.lock.hcl`. The lock file pins the selected provider versions.
 
 Keep `terraform.tfvars`, `ssh/`, state files, state backups and saved plans (`*.tfplan`) local; `.gitignore` excludes them. `.terraform/` is a generated provider cache that `terraform init` can recreate; it is also ignored. Keep your current state and its backup while resources exist so Terraform can manage them.
 
@@ -51,13 +51,15 @@ if (-not (Test-Path terraform.tfvars)) {
 }
 ```
 
-Commit `terraform.tfvars.example` to GitHub so readers can see the required settings. Keep your local `terraform.tfvars` ignored. Replace all placeholders in `terraform.tfvars` before deployment.
+Commit `terraform.tfvars.example` to GitHub so readers can see the required settings. Keep your local `terraform.tfvars` ignored. Fill in `VPC_ID` and `SUBNET_ID` and choose the `SSH_CIDR` mode below.
 
 Edit `terraform.tfvars`:
 - `VPC_ID`: an existing VPC in the configured `AWS_REGION` (`us-east-1` by default in `vars.tf`).
 - `SUBNET_ID`: an existing public subnet belonging to `VPC_ID` in the same region. Check its route table for `0.0.0.0/0` pointing to an Internet Gateway (`igw-...`).
-- `SSH_CIDR`: the public IPv4 address of the computer running Terraform, followed by `/32`.
+- `SSH_CIDR`: use `"auto"` to detect the public IPv4 address or set a specific address followed by `/32`.
 - `INSTANCE_TYPE`: defaults to `t3.micro`; choose a type marked Free tier eligible for your account.
+
+With `SSH_CIDR = "auto"`, Terraform uses the HTTP provider to query `https://checkip.amazonaws.com` during planning. It adds `/32` to the detected address and uses the result for inbound TCP ports 22 and 5001. The service sees the public IP of the machine or runner executing Terraform. If you connect from a different network, set `SSH_CIDR` to the public IPv4 address of that network with `/32`.
 
 When changing `VPC_ID`, update `SUBNET_ID` to a subnet in that VPC. Both must be in the configured AWS region. Changing the VPC or subnet may replace existing resources; review `terraform plan` before applying.
 
@@ -106,7 +108,7 @@ The script creates `ssh/terraform-key` and `ssh/terraform-key.pub`. It reuses an
 In your terminal with AWS credentials, from this folder:
 
 ```bash
-# Download the required Terraform provider.
+# Download the required Terraform providers.
 terraform init
 # Check configuration syntax and consistency.
 terraform validate
@@ -127,7 +129,7 @@ If SSH times out, check `SSH_CIDR`, the public subnet route and network firewall
 In the AWS console, select `us-east-1` and open **EC2 > Instances > builder**. Check:
 - Instance state is `Running` and status checks have passed.
 - Instance type matches `terraform.tfvars`, VPC matches `VPC_ID` in `terraform.tfvars`, and a public IPv4 address is assigned.
-- The attached security group allows inbound TCP 22 and 5001 from `SSH_CIDR`, and all IPv4 outbound traffic.
+- The attached security group allows inbound TCP 22 and 5001 from the `/32` selected by `SSH_CIDR`, and all IPv4 outbound traffic.
 
 From the local project folder, print the SSH command:
 
@@ -160,5 +162,3 @@ terraform destroy
 ```
 
 Review the destroy plan and type `yes`. The existing VPC and subnet are preserved. Local SSH keys remain on your computer. Verify in the AWS console that the instance has terminated.
-=======
-# Terraform
