@@ -1,12 +1,12 @@
 # Terraform EC2 and Docker
 
-Creates the Linux EC2 instance `builder` in `us-east-1`, using the existing VPC selected by `VPC_ID` in `terraform.tfvars`. The default instance type is `t3.micro`, configurable in `terraform.tfvars`. Docker and Compose are installed automatically through `remote-exec`.
+Creates the Linux EC2 instance `builder` in `us-east-1` using the existing public subnet selected by `SUBNET_ID` in `terraform.tfvars`. Terraform looks up the subnet and creates the security group in its VPC. The default instance type is `t3.micro`, configurable in `terraform.tfvars`. Docker and Compose are installed automatically through `remote-exec`.
 
 ## Prerequisites
 
 - Terraform 1.5 or later, below version 2.0, and OpenSSH.
 - Bash on Linux/WSL or Git Bash on Windows for the `.sh` scripts.
-- Valid AWS credentials with permission to manage EC2, key pairs and security groups.
+- Valid AWS credentials with permission to manage EC2, key pairs and security groups and to read the subnet (`ec2:DescribeSubnets`).
 - Internet access for Terraform providers, Ubuntu packages and container images.
 
 Run all commands from this project folder. Run Terraform in the same terminal where you set your AWS credentials. PowerShell examples require version 7.1 or later.
@@ -16,10 +16,10 @@ Run all commands from this project folder. Run Terraform in the same terminal wh
 | Requirement | Implementation | Evidence after deployment |
 | --- | --- | --- |
 | Linux EC2 named `builder` in `us-east-1` | `resources.tf`, `vars.tf`, `provider.tf` | EC2 instance details; type matches `INSTANCE_TYPE` |
-| Existing VPC and a public subnet | `security.tf`, `terraform.tfvars`, public IP enabled in `resources.tf` | Subnet belongs to the required VPC; default route points to an Internet Gateway |
+| Existing VPC and a public subnet | `SUBNET_ID` in `terraform.tfvars`, subnet lookup in `security.tf`, public IP enabled in `resources.tf` | The subnet and security group share a VPC, and the subnet's default route points to an Internet Gateway |
 | Local SSH key pair and public key registered in AWS | `generate_ssh_key.sh`, `resources.tf` | Successful SSH login; private key stays local |
 | TCP 22 and 5001 from the student's IP; all IPv4 outbound traffic | `security.tf` | Security group inbound and outbound rules |
-| Public IP, SSH command, private key path, security group ID and key name | Outputs in `resources.tf` | `terraform output` |
+| Public IP, SSH command, private key path, security group ID and key name | Outputs in `resources.tf`, with the private key path marked sensitive | `terraform output` displays the other values and redacts the private key path |
 | Automatic Docker and Compose installation through `remote-exec` | `resources.tf`, `user-data.sh` | Successful apply, versions, active Docker service and `hello-world` without sudo |
 | Successful Terraform plan and apply | Commands below | Saved output or screenshots |
 
@@ -51,17 +51,16 @@ if (-not (Test-Path terraform.tfvars)) {
 }
 ```
 
-Commit `terraform.tfvars.example` to GitHub so readers can see the required settings. Keep your local `terraform.tfvars` ignored. Fill in `VPC_ID` and `SUBNET_ID` and choose the `SSH_CIDR` mode below.
+Commit `terraform.tfvars.example` to GitHub so readers can see the required settings. Keep your local `terraform.tfvars` ignored. Fill in `SUBNET_ID` and choose the `SSH_CIDR` mode below. If you already have a `terraform.tfvars` from before the subnet lookup was added, remove the `VPC_ID` assignment and keep your existing `SUBNET_ID`.
 
 Edit `terraform.tfvars`:
-- `VPC_ID`: an existing VPC in the configured `AWS_REGION` (`us-east-1` by default in `vars.tf`).
-- `SUBNET_ID`: an existing public subnet belonging to `VPC_ID` in the same region. Check its route table for `0.0.0.0/0` pointing to an Internet Gateway (`igw-...`).
+- Set `SUBNET_ID` to an existing public subnet in the configured `AWS_REGION` (`us-east-1` by default in `vars.tf`). Check its route table for a `0.0.0.0/0` route to an Internet Gateway (`igw-...`).
 - `SSH_CIDR`: use `"auto"` to detect the public IPv4 address or set a specific address followed by `/32`.
 - `INSTANCE_TYPE`: defaults to `t3.micro`; choose a type marked Free tier eligible for your account.
 
 With `SSH_CIDR = "auto"`, Terraform uses the HTTP provider to query `https://checkip.amazonaws.com` during planning. It adds `/32` to the detected address and uses the result for inbound TCP ports 22 and 5001. The service sees the public IP of the machine or runner executing Terraform. If you connect from a different network, set `SSH_CIDR` to the public IPv4 address of that network with `/32`.
 
-When changing `VPC_ID`, update `SUBNET_ID` to a subnet in that VPC. Both must be in the configured AWS region. Changing the VPC or subnet may replace existing resources; review `terraform plan` before applying.
+To use a different VPC, set `SUBNET_ID` to a public subnet in that VPC. A subnet change can replace existing resources. Review `terraform plan` before applying.
 
 Terraform automatically loads `terraform.tfvars` for the root module. `vars.tf` declares the variables, their types, defaults and validation rules; `terraform.tfvars` supplies your local values. Use Terraform assignment syntax with double-quoted strings. Normal `terraform plan` and `terraform apply` commands load the values without extra flags.
 
@@ -116,11 +115,13 @@ terraform validate
 terraform plan
 # Create resources and wait for automatic Docker installation and verification.
 terraform apply
-# Display the public IP, SSH command, key path, security group ID and key name.
+# Display the outputs with the private key path redacted.
 terraform output
 ```
 
 Review the plan before typing `yes`. Terraform executes `user-data.sh` through an inline `remote-exec` command. It waits for cloud-init, installs Docker and Compose, starts Docker, adds `ubuntu` to the Docker group, and runs verification commands as that user. Installation or verification errors fail `apply`.
+
+To display the local path to your private SSH key, run `terraform output -raw ssh_private_key_path`.
 
 If SSH times out, check `SSH_CIDR`, the public subnet route and network firewall. If installation fails, fix the reported problem and review a new plan; Terraform may propose replacing the instance.
 
@@ -128,7 +129,7 @@ If SSH times out, check `SSH_CIDR`, the public subnet route and network firewall
 
 In the AWS console, select `us-east-1` and open **EC2 > Instances > builder**. Check:
 - Instance state is `Running` and status checks have passed.
-- Instance type matches `terraform.tfvars`, VPC matches `VPC_ID` in `terraform.tfvars`, and a public IPv4 address is assigned.
+- Instance type matches `terraform.tfvars`, the instance uses the subnet selected by `SUBNET_ID`, and a public IPv4 address is assigned.
 - The attached security group allows inbound TCP 22 and 5001 from the `/32` selected by `SSH_CIDR`, and all IPv4 outbound traffic.
 
 From the local project folder, print the SSH command:

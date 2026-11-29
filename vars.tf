@@ -14,25 +14,14 @@ variable "AMIS" {
   }
 }
 
-# Select an existing VPC in the configured AWS region.
-variable "VPC_ID" {
-  type = string
-
-  # Reject an incorrectly formatted VPC ID before deployment.
-  validation {
-    condition     = can(regex("^vpc-([0-9a-f]{8}|[0-9a-f]{17})$", var.VPC_ID))
-    error_message = "Set VPC_ID in terraform.tfvars to an existing VPC in the configured AWS region."
-  }
-}
-
-# Select a public subnet belonging to the configured VPC.
+# Select an existing public subnet in the configured AWS region.
 variable "SUBNET_ID" {
   type = string
 
   # Require a correctly formatted subnet ID.
   validation {
     condition     = can(regex("^subnet-([0-9a-f]{8}|[0-9a-f]{17})$", var.SUBNET_ID))
-    error_message = "Set SUBNET_ID in terraform.tfvars to a public subnet that belongs to VPC_ID."
+    error_message = "Set SUBNET_ID in terraform.tfvars to an existing public subnet in the configured AWS region."
   }
 }
 

@@ -19,11 +19,16 @@ locals {
   ssh_cidr = var.SSH_CIDR == "auto" ? "${trimspace(data.http.public_ip[0].response_body)}/32" : var.SSH_CIDR
 }
 
-# Create the instance firewall rules inside the VPC selected in terraform.tfvars.
+# Look up the existing subnet and its VPC in the configured AWS region.
+data "aws_subnet" "selected" {
+  id = var.SUBNET_ID
+}
+
+# Create the instance firewall rules inside the selected subnet's VPC.
 resource "aws_security_group" "web" {
   name_prefix = "remote-exec-web-"
   description = "SSH and application access"
-  vpc_id      = var.VPC_ID
+  vpc_id      = data.aws_subnet.selected.vpc_id
 
   # Allow SSH connections on TCP port 22 only from the resolved public IP.
   ingress {

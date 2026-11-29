@@ -1,9 +1,6 @@
 # Copy this template to terraform.tfvars, then replace all placeholders before deployment.
 
-# Existing VPC in the configured AWS region.
-VPC_ID = "vpc-REPLACE_ME"
-
-# Existing public subnet belonging to VPC_ID in the same AWS region.
+# Existing public subnet in the configured AWS region.
 SUBNET_ID = "subnet-REPLACE_ME"
 
 # Use auto for the Terraform runner's public IPv4 or enter an IPv4 address with /32.

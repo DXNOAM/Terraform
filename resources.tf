@@ -1,9 +1,9 @@
 # Create the builder EC2 instance with its network, SSH key and security group.
 resource "aws_instance" "example" {
-  # Select the Linux image and load the instance size and subnet from terraform.tfvars.
+  # Use the selected subnet and its VPC's security group.
   ami                         = var.AMIS[var.AWS_REGION]
   instance_type               = var.INSTANCE_TYPE
-  subnet_id                   = var.SUBNET_ID
+  subnet_id                   = data.aws_subnet.selected.id
   associate_public_ip_address = true
   key_name                    = aws_key_pair.example.key_name
   vpc_security_group_ids      = [aws_security_group.web.id]
@@ -45,9 +45,11 @@ output "connection-string" {
   value = "ssh -i ssh/terraform-key ubuntu@${aws_instance.example.public_ip}"
 }
 
-# Print only the local private key path, without revealing its contents.
+# Hide the local private key path in the default Terraform output.
 output "ssh_private_key_path" {
-  value = abspath("${path.module}/ssh/terraform-key")
+  description = "Absolute path to the local private SSH key."
+  value       = abspath("${path.module}/ssh/terraform-key")
+  sensitive   = true
 }
 
 # Print the security group ID for inspection in the AWS console.
