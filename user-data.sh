@@ -46,22 +46,55 @@ TRAEFIK_CONFIG
 
 # Install K3s with its bundled containerd runtime and wait for the node.
 echo "Installing K3s ${K3S_VERSION}"
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 \
-  --output "$work_dir/install-k3s.sh" https://get.k3s.io
-INSTALL_K3S_VERSION="$K3S_VERSION" sh "$work_dir/install-k3s.sh" \
-  server --node-name builder --disable=servicelb
+
+curl \
+  --fail \
+  --silent \
+  --show-error \
+  --location \
+  --retry 3 \
+  --connect-timeout 10 \
+  --output "$work_dir/install-k3s.sh" \
+  https://get.k3s.io
+
+INSTALL_K3S_VERSION="$K3S_VERSION" sh "$work_dir/install-k3s.sh" server \
+  --node-name builder \
+  --disable=servicelb
+
 systemctl is-active --quiet k3s
-k3s kubectl wait --for=create --for=condition=Ready node/builder --timeout=5m
-k3s kubectl -n kube-system wait --for=create --for=condition=Available deployment/traefik --timeout=5m
+k3s kubectl wait \
+  --for=create \
+  --for=condition=Ready \
+  node/builder \
+  --timeout=5m
+k3s kubectl -n kube-system wait \
+  --for=create \
+  --for=condition=Available \
+  deployment/traefik \
+  --timeout=5m
 
 # Verify the Helm archive against the checksum published with its release.
 echo "Installing Helm ${HELM_VERSION}"
 helm_archive="$work_dir/helm.tar.gz"
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 \
-  --output "$helm_archive" "https://get.helm.sh/helm-${HELM_VERSION}-linux-${helm_arch}.tar.gz"
-printf '%s  %s\n' "$helm_sha256" "$helm_archive" | sha256sum --check
-tar -xzf "$helm_archive" -C "$work_dir" "linux-${helm_arch}/helm"
-install -m 0755 "$work_dir/linux-${helm_arch}/helm" /usr/local/bin/helm
+
+curl \
+  --fail \
+  --silent \
+  --show-error \
+  --location \
+  --retry 3 \
+  --connect-timeout 10 \
+  --output "$helm_archive" \
+  "https://get.helm.sh/helm-${HELM_VERSION}-linux-${helm_arch}.tar.gz"
+
+printf '%s  %s\n' "$helm_sha256" "$helm_archive" |
+  sha256sum --check
+tar -xzf "$helm_archive" \
+  -C "$work_dir" \
+  "linux-${helm_arch}/helm"
+install -m 0755 \
+  "$work_dir/linux-${helm_arch}/helm" \
+  /usr/local/bin/helm
 helm version --short
 
 # Traefik handles HTTPS and forwards HTTP to the internal Argo CD service.
