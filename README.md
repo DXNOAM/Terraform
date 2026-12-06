@@ -1,6 +1,6 @@
 # Terraform EC2, K3s and Argo CD
 
-Terraform creates an Ubuntu 24.04 EC2 instance named `builder` in `us-east-1` by default. It uses the existing public subnet selected by `SUBNET_ID` and creates a security group in that subnet's VPC. After the instance is reachable over SSH, Terraform installs a single-node K3s cluster, Helm, and Argo CD. K3s runs containers with its bundled containerd runtime. The Argo CD interface is available through an SSH tunnel.
+Terraform creates an Ubuntu 24.04 EC2 instance named `builder` in `us-east-1` by default. It uses the existing public subnet selected by `SUBNET_ID` and creates a security group in that subnet's VPC. After the instance is reachable over SSH, Terraform installs a single-node K3s cluster, Helm, and Argo CD. K3s runs containers with its bundled containerd runtime. An SSH tunnel reaches the Argo CD interface through a Traefik-managed Ingress.
 
 ## Prerequisites
 
@@ -134,7 +134,7 @@ terraform apply
 terraform output
 ```
 
-Review the plan before typing `yes`. Terraform runs `user-data.sh` as root over SSH from `terraform_data.gitops_setup`. The script waits for cloud-init, starts K3s with Traefik and ServiceLB disabled, waits for the node to become ready, and uses Helm to install Argo CD in the `argocd` namespace. Installation or readiness errors fail `apply`.
+Review the plan before typing `yes`. Terraform runs `user-data.sh` as root over SSH from `terraform_data.gitops_setup`. The script waits for cloud-init, starts K3s with the bundled Traefik controller, and uses Helm to install Argo CD and its Ingress in the `argocd` namespace. ServiceLB stays disabled and Traefik uses an internal `ClusterIP` Service. Installation or readiness errors fail `apply`. [K3s networking services](https://docs.k3s.io/networking/networking-services#traefik-ingress-controller)
 
 The setup pins K3s `v1.36.7+k3s1`, Helm `v4.3.2`, and chart `10.20.4` for Argo CD `v3.6.4`. [K3s release](https://github.com/k3s-io/k3s/releases/tag/v1.36.7%2Bk3s1) [Helm release](https://github.com/helm/helm/releases/tag/v4.3.2) [Argo CD chart release](https://github.com/argoproj/argo-helm/releases/tag/argo-cd-10.20.4)
 
@@ -166,9 +166,11 @@ sudo k3s kubectl get nodes -o wide
 helm version --short
 sudo /usr/local/bin/helm list -n argocd --kubeconfig /etc/rancher/k3s/k3s.yaml
 sudo k3s kubectl -n argocd get pods,svc
+sudo k3s kubectl -n kube-system get deployment/traefik svc/traefik
+sudo k3s kubectl -n argocd get ingress
 ```
 
-Expect `active`, one node marked `Ready`, an Argo CD release marked `deployed`, and ready Argo CD pods. The `argocd-server` service uses `ClusterIP`. Port 5001 is reserved for the assignment's future Python application.
+Expect `active`, one node marked `Ready`, an Argo CD release marked `deployed`, and ready Argo CD and Traefik workloads. The `argocd-server` and `traefik` Services use `ClusterIP`. The Argo CD Ingress uses the `traefik` class and the host `localhost`. Its `ADDRESS` column may be empty with this internal setup. Port 5001 is reserved for the assignment's future Python application.
 
 Save screenshots or logs of plan/apply, SSH access, the Kubernetes and Argo CD checks, instance details, security group rules and Terraform outputs. Keep passwords, private keys, AWS credentials and state files out of your submission.
 
@@ -182,13 +184,13 @@ sudo k3s kubectl -n argocd get secret argocd-initial-admin-secret \
 printf '\n'
 ```
 
-In a separate terminal on your computer, run the SSH tunnel from the project folder. Replace `PUBLIC_IP` with the result of `terraform output -raw ip`.
+In a separate terminal on your computer, run the SSH tunnel from the project folder. Replace `PUBLIC_IP` with the result of `terraform output -raw ip`. The tunnel forwards your browser's HTTPS traffic to Traefik, which routes requests for `localhost` to Argo CD over HTTP within the cluster.
 
 ```bash
-ssh -i ssh/terraform-key -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 ubuntu@PUBLIC_IP "sudo k3s kubectl -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8443:443"
+ssh -i ssh/terraform-key -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 ubuntu@PUBLIC_IP "sudo k3s kubectl -n kube-system port-forward --address 127.0.0.1 svc/traefik 8443:443"
 ```
 
-Keep the tunnel open and visit [https://127.0.0.1:8443](https://127.0.0.1:8443) in your browser. The default self-signed certificate may trigger a browser warning for this local URL. Sign in as `admin` with the initial password, then change it. Press `Ctrl+C` in the tunnel terminal to close the connection. [Argo CD getting started guide](https://argo-cd.readthedocs.io/en/release-3.6/getting_started/)
+Keep the tunnel open and visit [https://localhost:8443](https://localhost:8443) in your browser. Traefik's default self-signed certificate may trigger a browser warning for this local URL. Sign in as `admin` with the initial password, then change it. Press `Ctrl+C` in the tunnel terminal to close the connection. [Traefik TLS certificates](https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-certificates/) [Argo CD getting started guide](https://argo-cd.readthedocs.io/en/release-3.6/getting_started/)
 
 ## 6. Remove the resources
 
