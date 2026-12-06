@@ -6,6 +6,6 @@ SUBNET_ID = "subnet-REPLACE_ME"
 # Use auto for the Terraform runner's public IPv4 or enter an IPv4 address with /32.
 SSH_CIDR = "auto"
 
-# Choose a type marked Free tier eligible for your AWS account.
-INSTANCE_TYPE = "t3.micro"
+# Allow 2 vCPUs and 4 GiB of RAM for K3s and Argo CD.
+INSTANCE_TYPE = "t3.medium"
 

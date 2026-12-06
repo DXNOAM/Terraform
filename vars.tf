@@ -37,8 +37,14 @@ variable "SSH_CIDR" {
   }
 }
 
-# Use t3.micro unless a different instance type is set in terraform.tfvars.
+# Provide enough memory for the single-node K3s server and Argo CD.
 variable "INSTANCE_TYPE" {
   type    = string
-  default = "t3.micro"
+  default = "t3.medium"
+
+  # Reject burstable sizes that leave too little memory for the cluster workloads.
+  validation {
+    condition     = !can(regex("^t[0-9]+[a-z]*\\.(nano|micro|small)$", var.INSTANCE_TYPE))
+    error_message = "Set INSTANCE_TYPE to a compatible x86_64 instance type with at least 2 vCPUs and 4 GiB of RAM, such as t3.medium."
+  }
 }

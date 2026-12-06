@@ -1,21 +1,58 @@
 #!/bin/bash
-# Run setup with strict error handling and noninteractive package installation.
 set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive
+
+K3S_VERSION='v1.36.7+k3s1'
+HELM_VERSION='v4.3.2'
+ARGO_CD_CHART_VERSION='10.20.4'
+
+case "$(uname -m)" in
+  x86_64)
+    helm_arch=amd64
+    helm_sha256=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+    ;;
+  aarch64)
+    helm_arch=arm64
+    helm_sha256=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
+    ;;
+  *)
+    echo 'K3s setup requires an x86_64 or aarch64 Ubuntu host.' >&2
+    exit 1
+    ;;
+esac
 
 # Wait for cloud-init to finish, allowing recoverable initialization warnings.
 cloud-init status --wait || { code=$?; [ "$code" -eq 2 ] || exit "$code"; }
 
-# Refresh package lists and install Docker and Compose, waiting for package-manager locks.
-apt-get -o DPkg::Lock::Timeout=300 update
-apt-get -o DPkg::Lock::Timeout=300 install -y docker.io docker-compose-v2
+work_dir=$(mktemp -d)
+trap 'rm -rf -- "$work_dir"' EXIT
 
-# Start Docker automatically and let ubuntu use it without sudo.
-systemctl enable --now docker
-usermod -aG docker ubuntu
+# Install K3s with its bundled containerd runtime and wait for the node.
+echo "Installing K3s ${K3S_VERSION}"
+curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 \
+  --output "$work_dir/install-k3s.sh" https://get.k3s.io
+INSTALL_K3S_VERSION="$K3S_VERSION" sh "$work_dir/install-k3s.sh" \
+  server --node-name builder --disable=traefik --disable=servicelb
+systemctl is-active --quiet k3s
+k3s kubectl wait --for=create --for=condition=Ready node/builder --timeout=5m
 
-# Check Docker and Compose and run a test container using ubuntu's updated group membership.
-systemctl is-active --quiet docker
-runuser -u ubuntu -- docker --version
-runuser -u ubuntu -- docker compose version
-runuser -u ubuntu -- docker run --rm hello-world
+# Verify the Helm archive against the checksum published with its release.
+echo "Installing Helm ${HELM_VERSION}"
+helm_archive="$work_dir/helm.tar.gz"
+curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 \
+  --output "$helm_archive" "https://get.helm.sh/helm-${HELM_VERSION}-linux-${helm_arch}.tar.gz"
+printf '%s  %s\n' "$helm_sha256" "$helm_archive" | sha256sum --check
+tar -xzf "$helm_archive" -C "$work_dir" "linux-${helm_arch}/helm"
+install -m 0755 "$work_dir/linux-${helm_arch}/helm" /usr/local/bin/helm
+helm version --short
+
+# Install or upgrade the same release on reruns, with the UI reachable inside the cluster.
+echo "Installing Argo CD chart ${ARGO_CD_CHART_VERSION}"
+helm upgrade --install argocd oci://ghcr.io/argoproj/argo-helm/argo-cd \
+  --kubeconfig /etc/rancher/k3s/k3s.yaml \
+  --version "$ARGO_CD_CHART_VERSION" \
+  --namespace argocd --create-namespace \
+  --set fullnameOverride=argocd --set server.service.type=ClusterIP \
+  --set server.ingress.enabled=false \
+  --wait=watcher --timeout 10m
+k3s kubectl -n argocd rollout status deployment/argocd-server --timeout=2m
+k3s kubectl -n argocd get pods

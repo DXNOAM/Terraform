@@ -12,20 +12,33 @@ resource "aws_instance" "example" {
   tags = {
     Name = "builder"
   }
+}
+
+locals {
+  # Send Unix line endings even when Git checks out the script on Windows.
+  gitops_setup_script = replace(file("${path.module}/user-data.sh"), "\r\n", "\n")
+}
+
+# Run cluster setup independently so it can be retried without replacing EC2.
+resource "terraform_data" "gitops_setup" {
+  triggers_replace = {
+    instance_id   = aws_instance.example.id
+    script_sha256 = sha256(local.gitops_setup_script)
+  }
 
   # Connect as ubuntu over SSH using the local private key for remote setup.
   connection {
     type        = "ssh"
     user        = "ubuntu"
     private_key = sensitive(file("${path.module}/ssh/terraform-key"))
-    host        = self.public_ip
+    host        = aws_instance.example.public_ip
     agent       = false
     timeout     = "15m"
   }
 
-  # Run user-data.sh over SSH and wait for installation and verification to finish.
+  # Install and verify K3s, Helm and Argo CD on the instance.
   provisioner "remote-exec" {
-    inline = ["sudo bash -e <<'DOCKER_SETUP'\n${file("${path.module}/user-data.sh")}\nDOCKER_SETUP"]
+    inline = ["sudo bash -e <<'GITOPS_SETUP'\n${local.gitops_setup_script}\nGITOPS_SETUP"]
   }
 }
 

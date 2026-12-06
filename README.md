@@ -1,31 +1,31 @@
-# Terraform EC2 and Docker
+# Terraform EC2, K3s and Argo CD
 
-Creates the Linux EC2 instance `builder` in `us-east-1` using the existing public subnet selected by `SUBNET_ID` in `terraform.tfvars`. Terraform looks up the subnet and creates the security group in its VPC. The default instance type is `t3.micro`, configurable in `terraform.tfvars`. Docker and Compose are installed automatically through `remote-exec`.
+Terraform creates an Ubuntu 24.04 EC2 instance named `builder` in `us-east-1` by default. It uses the existing public subnet selected by `SUBNET_ID` and creates a security group in that subnet's VPC. After the instance is reachable over SSH, Terraform installs a single-node K3s cluster, Helm, and Argo CD. K3s runs containers with its bundled containerd runtime. The Argo CD interface is available through an SSH tunnel.
 
 ## Prerequisites
 
 - Terraform 1.5 or later, below version 2.0, and OpenSSH.
 - Bash on Linux/WSL or Git Bash on Windows for the `.sh` scripts.
 - Valid AWS credentials with permission to manage EC2, key pairs and security groups and to read the subnet (`ec2:DescribeSubnets`).
-- Internet access for Terraform providers, Ubuntu packages and container images.
+- Internet access from your Terraform terminal for provider downloads and public IP lookup, and from `builder` for installation downloads, Helm charts and container images.
 
-Run all commands from this project folder. Run Terraform in the same terminal where you set your AWS credentials. PowerShell examples require version 7.1 or later.
+Run local commands from this project folder. Run Terraform in the same terminal where you set your AWS credentials. PowerShell examples require version 7.1 or later.
 
 ## Assignment coverage
 
 | Requirement | Implementation | Evidence after deployment |
 | --- | --- | --- |
 | Linux EC2 named `builder` in `us-east-1` | `resources.tf`, `vars.tf`, `provider.tf` | EC2 instance details; type matches `INSTANCE_TYPE` |
-| Existing VPC and a public subnet | `SUBNET_ID` in `terraform.tfvars`, subnet lookup in `security.tf`, public IP enabled in `resources.tf` | The subnet and security group share a VPC, and the subnet's default route points to an Internet Gateway |
-| Local SSH key pair and public key registered in AWS | `generate_ssh_key.sh`, `resources.tf` | Successful SSH login; private key stays local |
+| Existing VPC and a public subnet | `SUBNET_ID` in `terraform.tfvars`, subnet lookup in `security.tf`, public IP enabled in `resources.tf` | Shared VPC and a default route to an Internet Gateway |
+| Local SSH key pair and public key registered in AWS | `generate_ssh_key.sh`, `resources.tf` | Successful SSH login with the local private key |
 | TCP 22 and 5001 from the student's IP; all IPv4 outbound traffic | `security.tf` | Security group inbound and outbound rules |
 | Public IP, SSH command, private key path, security group ID and key name | Outputs in `resources.tf`, with the private key path marked sensitive | `terraform output` displays the other values and redacts the private key path |
-| Automatic Docker and Compose installation through `remote-exec` | `resources.tf`, `user-data.sh` | Successful apply, versions, active Docker service and `hello-world` without sudo |
+| Automatic K3s, Helm and Argo CD installation through `remote-exec` | `terraform_data.gitops_setup` in `resources.tf`, `user-data.sh` | `Ready` Kubernetes node, deployed Helm release and running Argo CD pods |
 | Successful Terraform plan and apply | Commands below | Saved output or screenshots |
 
 ## Files to publish on GitHub
 
-Commit the four `.tf` source files, the two `.sh` scripts, `README.md`, `terraform.tfvars.example`, `.gitignore` and `.terraform.lock.hcl`. The lock file pins the selected provider versions.
+Commit the `.tf` source files, the two `.sh` scripts, `README.md`, `terraform.tfvars.example`, `.gitignore` and `.terraform.lock.hcl`. The lock file pins the selected provider versions.
 
 Keep `terraform.tfvars`, `ssh/`, state files, state backups and saved plans (`*.tfplan`) local; `.gitignore` excludes them. `.terraform/` is a generated provider cache that `terraform init` can recreate; it is also ignored. Keep your current state and its backup while resources exist so Terraform can manage them.
 
@@ -53,10 +53,11 @@ if (-not (Test-Path terraform.tfvars)) {
 
 Commit `terraform.tfvars.example` to GitHub so readers can see the required settings. Keep your local `terraform.tfvars` ignored. Fill in `SUBNET_ID` and choose the `SSH_CIDR` mode below. If you already have a `terraform.tfvars` from before the subnet lookup was added, remove the `VPC_ID` assignment and keep your existing `SUBNET_ID`.
 
-Edit `terraform.tfvars`:
+Edit `terraform.tfvars` with these values.
+
 - Set `SUBNET_ID` to an existing public subnet in the configured `AWS_REGION` (`us-east-1` by default in `vars.tf`). Check its route table for a `0.0.0.0/0` route to an Internet Gateway (`igw-...`).
-- `SSH_CIDR`: use `"auto"` to detect the public IPv4 address or set a specific address followed by `/32`.
-- `INSTANCE_TYPE`: defaults to `t3.micro`; choose a type marked Free tier eligible for your account.
+- Set `SSH_CIDR` to `"auto"` to detect the public IPv4 address, or enter a specific IPv4 address followed by `/32`.
+- Set `INSTANCE_TYPE` for your AWS plan. The Terraform default is `t3.medium` with 2 vCPUs and 4 GiB of memory. For Free Tier, check `c7i-flex.large` below. For other sizes, match the architecture of the configured Ubuntu AMI and allow at least 2 vCPUs and 4 GiB for the lab. [AWS T3 specifications](https://aws.amazon.com/ec2/instance-types/t3/) [K3s requirements](https://docs.k3s.io/installation/requirements#hardware)
 
 With `SSH_CIDR = "auto"`, Terraform uses the HTTP provider to query `https://checkip.amazonaws.com` during planning. It adds `/32` to the detected address and uses the result for inbound TCP ports 22 and 5001. The service sees the public IP of the machine or runner executing Terraform. If you connect from a different network, set `SSH_CIDR` to the public IPv4 address of that network with `/32`.
 
@@ -64,7 +65,19 @@ To use a different VPC, set `SUBNET_ID` to a public subnet in that VPC. A subnet
 
 Terraform automatically loads `terraform.tfvars` for the root module. `vars.tf` declares the variables, their types, defaults and validation rules; `terraform.tfvars` supplies your local values. Use Terraform assignment syntax with double-quoted strings. Normal `terraform plan` and `terraform apply` commands load the values without extra flags.
 
-Free Tier eligibility and limits depend on your AWS account. Check the [AWS Free Tier documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) and your EC2 console before deploying. AWS credentials are configured separately from `terraform.tfvars`.
+### Use AWS Free Tier
+
+`c7i-flex.large` provides 2 vCPUs and 4 GiB of memory and appears on AWS's Free Tier eligibility list. Before deploying, confirm that it is marked **Free tier eligible** in your EC2 console, that it is available in your subnet's Availability Zone, and that your Free Tier credits are active. Then set this value in your local `terraform.tfvars`. [AWS Free Tier eligibility](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) [AWS C7i-flex specifications](https://aws.amazon.com/ec2/instance-types/c7i/)
+
+```hcl
+INSTANCE_TYPE = "c7i-flex.large"
+```
+
+`t3.micro` has 1 GiB of memory. The K3s server alone requires at least 2 GB before workloads such as Argo CD, so this configuration rejects `t3.micro`. If `t3.micro` is the only instance available within your budget, use a separate checkout of the original Docker deployment on AWS and run the Kubernetes and Argo CD demo locally. [Original Docker deployment](https://github.com/DXNOAM/Terraform/tree/f0e8feb3457ab20c01a9ee73ee4d54c01191df39) [K3s hardware requirements](https://docs.k3s.io/installation/requirements#hardware)
+
+### Configure AWS credentials
+
+AWS credentials are configured separately from `terraform.tfvars`.
 
 Choose the credential commands for your terminal. In **Bash, WSL or Git Bash**:
 
@@ -102,7 +115,9 @@ bash generate_ssh_key.sh
 
 The script creates `ssh/terraform-key` and `ssh/terraform-key.pub`. It reuses an existing private key and restores its public key if missing. New keys have an empty passphrase for automated SSH, with access restricted to your user. Terraform registers only the public key with AWS and uses the private key for the SSH connection.
 
-## 3. Deploy
+## 3. Deploy or upgrade
+
+For an existing deployment, keep the original Terraform state, SSH key pair, region and subnet. Change the old `t3.micro` setting in your local `terraform.tfvars` to an instance type sized for K3s and Argo CD. Use `c7i-flex.large` if your Free Tier plan and Availability Zone support it. Terraform runs the new `terraform_data.gitops_setup` step over SSH on the existing instance. For an in-place type change, EC2 stops and starts the instance and can assign a new public IP. Review the plan for any proposed EC2 replacement before applying. [AWS EC2 stop and start documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Stop_Start.html)
 
 In your terminal with AWS credentials, from this folder:
 
@@ -113,47 +128,69 @@ terraform init
 terraform validate
 # Review the proposed infrastructure changes.
 terraform plan
-# Create resources and wait for automatic Docker installation and verification.
+# Create or update resources and wait for K3s and Argo CD to become ready.
 terraform apply
 # Display the outputs with the private key path redacted.
 terraform output
 ```
 
-Review the plan before typing `yes`. Terraform executes `user-data.sh` through an inline `remote-exec` command. It waits for cloud-init, installs Docker and Compose, starts Docker, adds `ubuntu` to the Docker group, and runs verification commands as that user. Installation or verification errors fail `apply`.
+Review the plan before typing `yes`. Terraform runs `user-data.sh` as root over SSH from `terraform_data.gitops_setup`. The script waits for cloud-init, starts K3s with Traefik and ServiceLB disabled, waits for the node to become ready, and uses Helm to install Argo CD in the `argocd` namespace. Installation or readiness errors fail `apply`.
+
+The setup pins K3s `v1.36.7+k3s1`, Helm `v4.3.2`, and chart `10.20.4` for Argo CD `v3.6.4`. [K3s release](https://github.com/k3s-io/k3s/releases/tag/v1.36.7%2Bk3s1) [Helm release](https://github.com/helm/helm/releases/tag/v4.3.2) [Argo CD chart release](https://github.com/argoproj/argo-helm/releases/tag/argo-cd-10.20.4)
 
 To display the local path to your private SSH key, run `terraform output -raw ssh_private_key_path`.
 
-If SSH times out, check `SSH_CIDR`, the public subnet route and network firewall. If installation fails, fix the reported problem and review a new plan; Terraform may propose replacing the instance.
+If SSH times out, check `SSH_CIDR`, the public subnet route and any network firewall. If installation fails, fix the reported error, review `terraform plan`, and run `terraform apply` again to retry the setup step. Terraform also reruns setup when the instance is replaced or the script changes.
 
 ## 4. Verify and collect evidence
 
-In the AWS console, select `us-east-1` and open **EC2 > Instances > builder**. Check:
+In the AWS console, select the deployment region and open **EC2 > Instances > builder**. Verify these settings.
+
 - Instance state is `Running` and status checks have passed.
-- Instance type matches `terraform.tfvars`, the instance uses the subnet selected by `SUBNET_ID`, and a public IPv4 address is assigned.
+- Instance type matches the configured value, the instance uses the subnet selected by `SUBNET_ID`, and a public IPv4 address is assigned.
 - The attached security group allows inbound TCP 22 and 5001 from the `/32` selected by `SSH_CIDR`, and all IPv4 outbound traffic.
 
-From the local project folder, print the SSH command:
+From the local project folder, print the SSH command.
 
 ```bash
 # Print the command to connect using this project's private key.
 terraform output -raw connection-string
 ```
 
-Copy and run the displayed command. On the Ubuntu instance, run these checks without `sudo`:
+Copy and run the displayed command. On the Ubuntu instance, check the service, node and Argo CD release.
 
 ```bash
-# Check installed versions, confirm the service is active and run a test container.
-docker --version
-docker compose version
-systemctl is-active docker
-docker run --rm hello-world
+systemctl is-active k3s
+k3s --version
+sudo k3s kubectl get nodes -o wide
+helm version --short
+sudo /usr/local/bin/helm list -n argocd --kubeconfig /etc/rancher/k3s/k3s.yaml
+sudo k3s kubectl -n argocd get pods,svc
 ```
 
-Expect version numbers, `active`, and `Hello from Docker!`. The test container exits and is removed afterward. Port 5001 is prepared for a future Python application; this project installs the Docker host.
+Expect `active`, one node marked `Ready`, an Argo CD release marked `deployed`, and ready Argo CD pods. The `argocd-server` service uses `ClusterIP`. Port 5001 is reserved for the assignment's future Python application.
 
-Save screenshots or logs of plan/apply, SSH access, the Docker checks, instance details, security group rules and Terraform outputs. Do not submit private keys, credentials or state files. `.gitignore` excludes local `terraform.tfvars`, keys, provider cache, plans and state files from Git.
+Save screenshots or logs of plan/apply, SSH access, the Kubernetes and Argo CD checks, instance details, security group rules and Terraform outputs. Keep passwords, private keys, AWS credentials and state files out of your submission.
 
-## 5. Remove the resources
+## 5. Sign in to Argo CD
+
+On `builder`, retrieve the initial password for the `admin` account. Keep it out of logs and screenshots.
+
+```bash
+sudo k3s kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 --decode
+printf '\n'
+```
+
+In a separate terminal on your computer, run the SSH tunnel from the project folder. Replace `PUBLIC_IP` with the result of `terraform output -raw ip`.
+
+```bash
+ssh -i ssh/terraform-key -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 ubuntu@PUBLIC_IP "sudo k3s kubectl -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8443:443"
+```
+
+Keep the tunnel open and visit [https://127.0.0.1:8443](https://127.0.0.1:8443) in your browser. The default self-signed certificate may trigger a browser warning for this local URL. Sign in as `admin` with the initial password, then change it. Press `Ctrl+C` in the tunnel terminal to close the connection. [Argo CD getting started guide](https://argo-cd.readthedocs.io/en/release-3.6/getting_started/)
+
+## 6. Remove the resources
 
 Keep the state files and SSH keys while the AWS resources exist. In the same project folder, with valid AWS credentials:
 
@@ -162,4 +199,4 @@ Keep the state files and SSH keys while the AWS resources exist. In the same pro
 terraform destroy
 ```
 
-Review the destroy plan and type `yes`. The existing VPC and subnet are preserved. Local SSH keys remain on your computer. Verify in the AWS console that the instance has terminated.
+Review the destroy plan and type `yes`. Terminating `builder` removes the K3s cluster and its local data. Verify in the AWS console that the instance has terminated.
