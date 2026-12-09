@@ -1,4 +1,4 @@
-# Create the builder EC2 instance with its network, SSH key and security group.
+# Create the EC2 instance with its network, SSH key and security group.
 resource "aws_instance" "example" {
   # Use the selected subnet and its VPC's security group.
   ami                         = var.AMIS[var.AWS_REGION]
@@ -8,9 +8,8 @@ resource "aws_instance" "example" {
   key_name                    = aws_key_pair.example.key_name
   vpc_security_group_ids      = [aws_security_group.web.id]
 
-  # Display builder as the instance name in the AWS console.
   tags = {
-    Name = "builder"
+    Name = var.INSTANCE_NAME
   }
 }
 

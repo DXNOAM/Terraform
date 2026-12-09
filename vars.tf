@@ -37,6 +37,14 @@ variable "SSH_CIDR" {
   }
 }
 
+# Override the default EC2 instance name (builder) in terraform.tfvars.
+variable "INSTANCE_NAME" {
+  description = "Name shown for the instance in the EC2 console."
+  type        = string
+  default     = "builder"
+  nullable    = false
+}
+
 # Provide enough memory for the single-node K3s server and Argo CD.
 variable "INSTANCE_TYPE" {
   type    = string

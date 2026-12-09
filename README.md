@@ -1,13 +1,13 @@
 # Terraform EC2, K3s and Argo CD
 
-Terraform creates an Ubuntu 24.04 EC2 instance named `builder` in `us-east-1` by default. It uses the existing public subnet selected by `SUBNET_ID` and creates a security group in that subnet's VPC. After the instance is reachable over SSH, Terraform installs a single-node K3s cluster, Helm, and Argo CD. K3s runs containers with its bundled containerd runtime. An SSH tunnel reaches the Argo CD interface through a Traefik-managed Ingress.
+By default, Terraform creates an Ubuntu 24.04 EC2 instance named `builder` in `us-east-1`. It uses the existing public subnet selected by `SUBNET_ID` and creates a security group in that subnet's VPC. After the instance is reachable over SSH, Terraform installs a single-node K3s cluster, Helm, and Argo CD. K3s runs containers with its bundled containerd runtime. An SSH tunnel reaches the Argo CD interface through a Traefik-managed Ingress.
 
 ## Prerequisites
 
 - Terraform 1.5 or later, below version 2.0, and OpenSSH.
 - Bash on Linux/WSL or Git Bash on Windows for the `.sh` scripts.
 - Valid AWS credentials with permission to manage EC2, key pairs and security groups and to read the subnet (`ec2:DescribeSubnets`).
-- Internet access from your Terraform terminal for provider downloads and public IP lookup, and from `builder` for installation downloads, Helm charts and container images.
+- Internet access from your Terraform terminal for provider downloads and public IP lookup, and from the EC2 instance for installation downloads, Helm charts and container images.
 
 Run local commands from this project folder. Run Terraform in the same terminal where you set your AWS credentials. PowerShell examples require version 7.1 or later.
 
@@ -15,7 +15,7 @@ Run local commands from this project folder. Run Terraform in the same terminal 
 
 | Requirement | Implementation | Evidence after deployment |
 | --- | --- | --- |
-| Linux EC2 named `builder` in `us-east-1` | `resources.tf`, `vars.tf`, `provider.tf` | EC2 instance details; type matches `INSTANCE_TYPE` |
+| Linux EC2 named `builder` in `us-east-1` | `resources.tf`, `vars.tf`, `provider.tf` | EC2 instance details show the default name `builder` and the selected `INSTANCE_TYPE` |
 | Existing VPC and a public subnet | `SUBNET_ID` in `terraform.tfvars`, subnet lookup in `security.tf`, public IP enabled in `resources.tf` | Shared VPC and a default route to an Internet Gateway |
 | Local SSH key pair and public key registered in AWS | `generate_ssh_key.sh`, `resources.tf` | Successful SSH login with the local private key |
 | TCP 22 and 5001 from the student's IP; all IPv4 outbound traffic | `security.tf` | Security group inbound and outbound rules |
@@ -57,6 +57,7 @@ Edit `terraform.tfvars` with these values.
 
 - Set `SUBNET_ID` to an existing public subnet in the configured `AWS_REGION` (`us-east-1` by default in `vars.tf`). Check its route table for a `0.0.0.0/0` route to an Internet Gateway (`igw-...`).
 - Set `SSH_CIDR` to `"auto"` to detect the public IPv4 address, or enter a specific IPv4 address followed by `/32`.
+- The EC2 `Name` tag defaults to `builder`. To use a different name, add `INSTANCE_NAME = "builder-dev"` to `terraform.tfvars` and replace `builder-dev` with your chosen name.
 - Set `INSTANCE_TYPE` for your AWS plan. The Terraform default is `t3.medium` with 2 vCPUs and 4 GiB of memory. For Free Tier, check `c7i-flex.large` below. For other sizes, match the architecture of the configured Ubuntu AMI and allow at least 2 vCPUs and 4 GiB for the lab. [AWS T3 specifications](https://aws.amazon.com/ec2/instance-types/t3/) [K3s requirements](https://docs.k3s.io/installation/requirements#hardware)
 
 With `SSH_CIDR = "auto"`, Terraform uses the HTTP provider to query `https://checkip.amazonaws.com` during planning. It adds `/32` to the detected address and uses the result for inbound TCP ports 22 and 5001. The service sees the public IP of the machine or runner executing Terraform. If you connect from a different network, set `SSH_CIDR` to the public IPv4 address of that network with `/32`.
@@ -144,7 +145,7 @@ If SSH times out, check `SSH_CIDR`, the public subnet route and any network fire
 
 ## 4. Verify and collect evidence
 
-In the AWS console, select the deployment region and open **EC2 > Instances > builder**. Verify these settings.
+In the AWS console, select the deployment region, open **EC2 > Instances**, and select the instance with the name configured by `INSTANCE_NAME`. Verify these settings.
 
 - Instance state is `Running` and status checks have passed.
 - Instance type matches the configured value, the instance uses the subnet selected by `SUBNET_ID`, and a public IPv4 address is assigned.
@@ -170,13 +171,13 @@ sudo k3s kubectl -n kube-system get deployment/traefik svc/traefik
 sudo k3s kubectl -n argocd get ingress
 ```
 
-Expect `active`, one node marked `Ready`, an Argo CD release marked `deployed`, and ready Argo CD and Traefik workloads. The `argocd-server` and `traefik` Services use `ClusterIP`. The Argo CD Ingress uses the `traefik` class and the host `localhost`. Its `ADDRESS` column may be empty with this internal setup. Port 5001 is reserved for the assignment's future Python application.
+Expect `active`, one Kubernetes node named `builder` marked `Ready`, an Argo CD release marked `deployed`, and ready Argo CD and Traefik workloads. The `argocd-server` and `traefik` Services use `ClusterIP`. The Argo CD Ingress uses the `traefik` class and the host `localhost`. Its `ADDRESS` column may be empty with this internal setup. Port 5001 is reserved for the assignment's future Python application.
 
 Save screenshots or logs of plan/apply, SSH access, the Kubernetes and Argo CD checks, instance details, security group rules and Terraform outputs. Keep passwords, private keys, AWS credentials and state files out of your submission.
 
 ## 5. Sign in to Argo CD
 
-On `builder`, retrieve the initial password for the `admin` account. Keep it out of logs and screenshots.
+On the EC2 instance, retrieve the initial password for the `admin` account. Keep it out of logs and screenshots.
 
 ```bash
 sudo k3s kubectl -n argocd get secret argocd-initial-admin-secret \
@@ -201,4 +202,4 @@ Keep the state files and SSH keys while the AWS resources exist. In the same pro
 terraform destroy
 ```
 
-Review the destroy plan and type `yes`. Terminating `builder` removes the K3s cluster and its local data. Verify in the AWS console that the instance has terminated.
+Review the destroy plan and type `yes`. Terminating the EC2 instance removes the K3s cluster and its local data. Verify in the AWS console that the instance has terminated.
